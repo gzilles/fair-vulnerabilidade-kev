@@ -75,7 +75,8 @@ base = r["exp2"]["central"]
 t = r["exp2"]["tornado"]
 itens = [("Atraso de detecção\n(1 a 30 dias)", t["d"]),
          ("Cobertura de varredura\n(0,99 a 0,70)", t["c"]),
-         ("Meia-vida de remediação\n(10 a 100 dias)", t["h"])]
+         ("Meia-vida de remediação\n(10 a 43 dias)", t["h"])]
+itens.sort(key=lambda x: x[1][1] - x[1][0])   # maior amplitude no topo
 fig, ax = plt.subplots(figsize=(6.4, 2.5))
 for i, (rotulo, (lo, hi)) in enumerate(itens):
     ax.barh(i, lo - base, left=base, height=0.5, color=AZUL, zorder=2)
@@ -88,7 +89,7 @@ ax.set_yticklabels([rotulo for rotulo, _ in itens])
 ax.grid(axis="y", visible=False)
 ax.set_xlim(0.55, 0.80)
 ax.xaxis.set_major_formatter(virgula(2))
-ax.set_xlabel("Vulnerabilidade, Eq. (1) (cenário central: " + f"{base:.2f}".replace(".", ",") + ")")
+ax.set_xlabel("Vulnerabilidade, V (cenário central: " + f"{base:.2f}".replace(".", ",") + ")")
 ax.legend(handles=[Patch(color=AZUL, label="melhor valor"), Patch(color=LARANJA, label="pior valor")],
           fontsize=7.5, frameon=False, loc="lower right")
 fig.savefig(FIG / "fig_tornado.png")

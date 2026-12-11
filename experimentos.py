@@ -8,16 +8,20 @@ Entradas:     dados/known_exploited_vulnerabilities.json  (KEV, versão 2026.09.
 Saídas:       resultados/resultados.json   todos os números do artigo
               tabelas/cenarios.csv         os 27 cenários (abre no Excel)
               tabelas/tabela_cenarios.tex  Tabela 3 do artigo
-              resultados/treino.npy, teste.npy, rw_sim.npy, rw_nao.npy (usados pelo figuras.py)
+              resultados/treino.npy, teste.npy, rw_sim.npy, rw_nao.npy
+                  (usados pelo figuras.py e pelo figuras_apresentacao.py)
 
-Função proposta (Eq. 1 do artigo):  V = (1 - c) + c * G(d + h)
+Equações do artigo:
+  Eq. 1  T_i = max(0, a_i - p_i)              intervalo entre a publicação e a inclusão no KEV
+  Eq. 2  G(t) = (1/n) * soma de 1(T_i <= t)   curva empírica do tempo até a exploração
+  Eq. 3  V = (1 - c) + c * G(d + h)           função proposta
 
 Partes do script:
-  1. Leitura dos dados e montagem das coortes                  -> Seção 4.1
+  1. Leitura dos dados e montagem dos conjuntos (Eq. 1)        -> Seção 4.1
   2. Experimento 1: calibração da curva G(t)                   -> Seção 5.1
-  3. Função proposta (Eq. 1) e exemplo do cenário central      -> Seção 4.3
+  3. Função proposta (Eqs. 2 e 3) e exemplo do cenário central -> Seção 4.3
   4. Experimento 2: 27 cenários e sensibilidade                -> Seção 5.2
-  5. Estabilidade da curva: efeito em V de trocar a coorte     -> Seção 5.1
+  5. Estabilidade da curva: efeito em V de trocar o conjunto   -> Seção 5.1
 """
 import json
 import itertools
@@ -39,7 +43,7 @@ def br(x, casas=2):
 
 
 # =============================================================================
-# 1. LEITURA DOS DADOS E COORTES (Seção 4.1)
+# 1. LEITURA DOS DADOS E CONJUNTOS (Seção 4.1)
 # =============================================================================
 kev = json.load(open(DADOS / "known_exploited_vulnerabilities.json", encoding="utf8"))
 datas = json.load(open(DADOS / "datas_publicacao.json", encoding="utf8"))
@@ -60,13 +64,13 @@ for v in kev["vulnerabilities"]:
 ano = np.array([p.year for p in publicacao])
 T = np.array(intervalo, dtype=float)
 RW = np.array(ransomware)
-coorte = (ano >= 2022) & (ano <= 2023)
+principal = (ano >= 2022) & (ano <= 2023)
 
-# Coorte principal: CVEs de 2022 e 2023. Isso exclui a carga inicial de 03/11/2021,
+# Conjunto principal: CVEs de 2022 e 2023. Isso exclui a carga inicial de 03/11/2021,
 # formada por CVEs antigas, e as de 2025 e 2026, que ainda não tiveram tempo de ser exploradas.
-# Intervalos negativos (exploradas antes da publicação) viram zero.
-treino = np.clip(T[coorte], 0, None)
-teste = np.clip(T[ano == 2024], 0, None)             # coorte de verificação da estabilidade
+# Intervalos negativos (exploradas antes da publicação) viram zero, como na Eq. 1.
+treino = np.clip(T[principal], 0, None)
+teste = np.clip(T[ano == 2024], 0, None)             # conjunto de validação (estabilidade)
 
 
 def acompanhamento(ultimo_ano):
@@ -82,9 +86,9 @@ r = {
     "n_carga_inicial_2021_11_03": int(sum(a == dt.date(2021, 11, 3) for a in inclusao)),
     "n_treino": len(treino),
     "n_teste": len(teste),
-    "n_negativos_treino": int((T[coorte] < 0).sum()),
-    "n_zero_treino": int((T[coorte] == 0).sum()),
-    # Suficiência do acompanhamento: a coorte principal tem pelo menos este número de dias...
+    "n_negativos_treino": int((T[principal] < 0).sum()),
+    "n_zero_treino": int((T[principal] == 0).sum()),
+    # Suficiência do acompanhamento: o conjunto principal tem pelo menos este número de dias...
     "acompanhamento_min_dias": acompanhamento(2023),
     # ...e, nas CVEs de 2022 (acompanhadas por mais tempo), quantas explorações vêm depois dele?
     "acompanhamento_min_2022_dias": acompanhamento(2022),
@@ -129,8 +133,8 @@ r["exp1"]["validacao"] = {
 r["exp1"]["robustez_sem_dia_zero"] = {"n": len(positivos), "mediana": float(np.median(positivos))}
 
 # Grupos (Figura 5b): a curva muda conforme o uso conhecido em campanhas de ransomware?
-rw_sim = np.clip(T[coorte & RW], 0, None)
-rw_nao = np.clip(T[coorte & ~RW], 0, None)
+rw_sim = np.clip(T[principal & RW], 0, None)
+rw_nao = np.clip(T[principal & ~RW], 0, None)
 ks_rw = stats.ks_2samp(rw_sim, rw_nao)
 r["exp1"]["grupos_ransomware"] = {
     "n_ransomware": len(rw_sim), "mediana_ransomware": float(np.median(rw_sim)),
@@ -141,20 +145,20 @@ r["exp1"]["grupos_ransomware"] = {
 }
 
 # =============================================================================
-# 3. FUNÇÃO PROPOSTA (EQ. 1) (Seção 4.3)
+# 3. FUNÇÃO PROPOSTA (EQS. 2 E 3) (Seção 4.3)
 # =============================================================================
 def curva(amostra):
-    """Curva empírica G(t): fração das vulnerabilidades exploradas até t dias."""
+    """Eq. (2), curva empírica G(t): fração das vulnerabilidades exploradas até t dias."""
     ordenada = np.sort(amostra)
     return lambda t: np.searchsorted(ordenada, t, side="right") / len(ordenada)
 
 
-G = curva(treino)          # curva da coorte principal, usada em todos os cálculos de V
+G = curva(treino)          # curva do conjunto principal, usada em todos os cálculos de V
 G_2024 = curva(teste)      # usada só para medir a estabilidade
 
 
 def V_funcao(c, d, h, G=G):
-    """Eq. (1): parcela não varrida + parcela varrida explorada dentro da janela d + h."""
+    """Eq. (3): parcela não varrida + parcela varrida explorada dentro da janela d + h."""
     return (1 - c) + c * G(d + h)
 
 
@@ -170,7 +174,7 @@ r["exemplo_central"] = {
 # =============================================================================
 # 4. EXPERIMENTO 2: 27 CENÁRIOS E SENSIBILIDADE (Seção 5.2)
 # =============================================================================
-NIVEIS = {"c": [0.70, 0.90, 0.99], "d": [1, 7, 30], "h": [10, 30, 100]}
+NIVEIS = {"c": [0.70, 0.90, 0.99], "d": [1, 7, 30], "h": [10, 30, 43]}
 cenarios = []
 for c, d, h in itertools.product(NIVEIS["c"], NIVEIS["d"], NIVEIS["h"]):
     cenarios.append({"c": c, "d": d, "h": h,
@@ -193,7 +197,7 @@ r["exp2"]["ganho_h_30_para_10"] = float(V_funcao(**CENTRAL) - V_funcao(**{**CENT
 r["exp2"]["ganho_c_090_para_099"] = float(V_funcao(**CENTRAL) - V_funcao(**{**CENTRAL, "c": 0.99}))
 
 # =============================================================================
-# 5. ESTABILIDADE DA CURVA: EFEITO EM V DE TROCAR A COORTE (Seção 5.1)
+# 5. ESTABILIDADE DA CURVA: EFEITO EM V DE TROCAR O CONJUNTO (Seção 5.1)
 # =============================================================================
 # Critério principal: a diferença em V ao trocar a curva de 2022-2023 pela de 2024,
 # comparada com o menor efeito de um indicador no Experimento 2.
@@ -217,7 +221,7 @@ np.save(RES / "rw_nao.npy", rw_nao)
 
 # CSV com os 27 cenários (abre no Excel)
 with open(TAB / "cenarios.csv", "w", encoding="utf8") as f:
-    f.write("c;d;h;V_funcao_eq1;V_com_curva_2024;diferenca\n")
+    f.write("c;d;h;V_funcao_eq3;V_com_curva_2024;diferenca\n")
     for x in cenarios:
         f.write(f"{br(x['c'])};{x['d']};{x['h']};{br(x['V_funcao'],3)};{br(x['V_curva_2024'],3)};"
                 f"{br(abs(x['V_funcao']-x['V_curva_2024']),3)}\n")
@@ -233,10 +237,10 @@ for c in NIVEIS["c"]:
     if c != NIVEIS["c"][-1]:
         linhas.append(r"\midrule")
 (TAB / "tabela_cenarios.tex").write_text(
-    "\\begin{table}[htbp]\n\\caption{Vulnerabilidade nos 27 cenários, pela Eq. (1)}\\label{tab:3}\n"
+    "\\begin{table}[htbp]\n\\caption{Vulnerabilidade nos 27 cenários, pela Eq. (3).}\\label{tab:3}\n"
     "\\centering\\small\n\\begin{tabular}{@{}llccc@{}}\n\\toprule\n"
     " & & \\multicolumn{3}{c}{\\textbf{Meia-vida de remediação (h)}} \\\\\n\\cmidrule(l){3-5}\n"
-    "\\textbf{Cobertura (c)} & \\textbf{Detecção (d)} & \\textbf{10 dias} & \\textbf{30 dias} & \\textbf{100 dias} \\\\\n"
+    "\\textbf{Cobertura (c)} & \\textbf{Detecção (d)} & \\textbf{10 dias} & \\textbf{30 dias} & \\textbf{43 dias} \\\\\n"
     "\\midrule\n" + "\n".join(linhas) + "\n\\bottomrule\n\\end{tabular}\n"
     "\\fonte{elaborada pelo autor (2026).}\n\\end{table}\n", encoding="utf8")
 
@@ -244,8 +248,8 @@ for c in NIVEIS["c"]:
 e1, e2, est = r["exp1"], r["exp2"], r["estabilidade_V"]
 print(f"Catálogo KEV {r['catalogo']}: {r['n_catalogo']} vulnerabilidades "
       f"(carga inicial de 03/11/2021: {r['n_carga_inicial_2021_11_03']})")
-print(f"Coortes: 2022-2023 n={r['n_treino']} | 2024 n={r['n_teste']}")
-print(f"Coorte principal: {r['n_negativos_treino']} negativos + {r['n_zero_treino']} zeros | "
+print(f"Conjuntos: 2022-2023 n={r['n_treino']} | 2024 n={r['n_teste']}")
+print(f"Conjunto principal: {r['n_negativos_treino']} negativos + {r['n_zero_treino']} zeros | "
       f"acompanhamento >= {r['acompanhamento_min_dias']} dias | "
       f"CVEs de 2022 exploradas depois disso: {r['frac_2022_apos_acompanhamento']:.1%}")
 print("\n--- Experimento 1 ---")
@@ -255,7 +259,7 @@ print(f"Sem o dia zero: n = {e1['robustez_sem_dia_zero']['n']}, mediana = {e1['r
 print(f"Weibull k = {e1['weibull_k']:.2f} | chance na semana seguinte (dia 1, 30, 180): "
       + ", ".join(f"{v:.1%}" for v in e1["weibull_chance_proxima_semana"].values()))
 v = e1["validacao"]
-print(f"Coorte 2024: mediana = {v['mediana_2024']:.0f}, G(0) = {v['G0_2024']:.1%} | "
+print(f"Conjunto 2024: mediana = {v['mediana_2024']:.0f}, G(0) = {v['G0_2024']:.1%} | "
       f"KS (600 dias) = {v['KS']:.3f}, p = {v['p_valor']:.2f}")
 print(f"Troca da curva pela de 2024: V muda {est['central']:.3f} no central, "
       f"{est['media']:.3f} em média, {est['maxima']:.3f} no máximo "
